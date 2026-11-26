@@ -34,44 +34,52 @@ const CL = { ID:0, DATE:1, COURT:2, SESSION:3, REASON:4, STATUS:5, CREATED:6, BY
 
 // ── Helpers ──────────────────────────────────────────────────
 
+function formatCellDate(val) {
+  if (val instanceof Date) return Utilities.formatDate(val, 'Asia/Jakarta', 'yyyy-MM-dd');
+  return String(val == null ? '' : val);
+}
+
+function formatCellDateTime(val) {
+  if (val instanceof Date) return Utilities.formatDate(val, 'Asia/Jakarta', "yyyy-MM-dd'T'HH:mm:ss");
+  return String(val == null ? '' : val);
+}
+
 function readBookings() {
   const sheet = getSheet(SHEET.BOOKINGS);
+  if (!sheet) return [];
   const data  = sheet.getDataRange().getValues();
   if (data.length <= 1) return [];
   return data.slice(1).map(r => ({
-    id:          r[BK.ID],
-    source:      r[BK.SOURCE],
-    monthlyId:   r[BK.MONTHLY_ID],
-    name:        r[BK.CUST_NAME],
-    publicName:  r[BK.PUB_NAME],
-    phone:       r[BK.PHONE],
-    date:        r[BK.DATE] instanceof Date
-                   ? Utilities.formatDate(r[BK.DATE], 'Asia/Jakarta', 'yyyy-MM-dd')
-                   : String(r[BK.DATE]),
-    court:       r[BK.COURT],
-    session:     r[BK.SESSION],
-    status:      r[BK.STATUS],
-    notes:       r[BK.NOTES],
-    createdAt:   r[BK.CREATED],
-    updatedAt:   r[BK.UPDATED],
-    decidedAt:   r[BK.DECIDED_AT],
-    decidedBy:   r[BK.DECIDED_BY],
+    id:          String(r[BK.ID] || ''),
+    source:      String(r[BK.SOURCE] || ''),
+    monthlyId:   String(r[BK.MONTHLY_ID] || ''),
+    name:        String(r[BK.CUST_NAME] || ''),
+    publicName:  String(r[BK.PUB_NAME] || ''),
+    phone:       String(r[BK.PHONE] || ''),
+    date:        formatCellDate(r[BK.DATE]),
+    court:       String(r[BK.COURT] || ''),
+    session:     String(r[BK.SESSION] || ''),
+    status:      String(r[BK.STATUS] || ''),
+    notes:       String(r[BK.NOTES] || ''),
+    createdAt:   formatCellDateTime(r[BK.CREATED]),
+    updatedAt:   formatCellDateTime(r[BK.UPDATED]),
+    decidedAt:   formatCellDateTime(r[BK.DECIDED_AT]),
+    decidedBy:   String(r[BK.DECIDED_BY] || ''),
   }));
 }
 
 function readClosures() {
   const sheet = getSheet(SHEET.CLOSURES);
+  if (!sheet) return [];
   const data  = sheet.getDataRange().getValues();
   if (data.length <= 1) return [];
   return data.slice(1).map(r => ({
-    id:      r[CL.ID],
-    date:    r[CL.DATE] instanceof Date
-               ? Utilities.formatDate(r[CL.DATE], 'Asia/Jakarta', 'yyyy-MM-dd')
-               : String(r[CL.DATE]),
-    court:   r[CL.COURT],
-    session: r[CL.SESSION],
-    reason:  r[CL.REASON],
-    status:  r[CL.STATUS],
+    id:      String(r[CL.ID] || ''),
+    date:    formatCellDate(r[CL.DATE]),
+    court:   String(r[CL.COURT] || ''),
+    session: String(r[CL.SESSION] || ''),
+    reason:  String(r[CL.REASON] || ''),
+    status:  String(r[CL.STATUS] || ''),
   }));
 }
 
@@ -176,8 +184,8 @@ function getScheduleForDate(dateStr) {
  * Ambil data jadwal untuk range tanggal (admin view).
  */
 function getScheduleForDateAdmin(token, dateStr) {
-  requireAdmin(token);
   try {
+    requireAdmin(token);
     const bookings = readBookings();
     const closures = readClosures();
     const courts   = [COURT.COURT_1, COURT.COURT_2];

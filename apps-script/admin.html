@@ -9,7 +9,7 @@
 <body>
 
 <!-- ══ LOGIN PAGE ═════════════════════════════════════════════ -->
-<div id="loginPage">
+<div id="loginPage" class="hidden">
   <div class="login-wrap">
     <div class="login-card">
       <div class="login-logo">
@@ -29,7 +29,7 @@
         <div class="alert alert-error hidden" id="loginError"></div>
         <button type="submit" class="btn btn-primary btn-full" id="btnLogin">Masuk</button>
         <div style="text-align:center;margin-top:12px;">
-          <a href="?" style="color:var(--green);font-size:0.85rem;">← Kembali ke Dashboard Publik</a>
+          <a href="<?= appUrl ?>" target="_top" style="color:var(--green);font-size:0.85rem;">← Kembali ke Dashboard Publik</a>
         </div>
       </form>
     </div>
@@ -52,7 +52,7 @@
       <div style="display:flex;gap:8px;align-items:center;">
         <span id="adminUser" style="font-size:0.8rem;opacity:0.8;"></span>
         <button class="btn btn-ghost btn-sm" id="btnLogout">Keluar</button>
-        <a href="?" class="btn btn-ghost btn-sm">Publik</a>
+        <a href="<?= appUrl ?>" target="_top" class="btn btn-ghost btn-sm">Publik</a>
       </div>
     </div>
   </header>

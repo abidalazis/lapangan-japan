@@ -15,22 +15,23 @@ const MB = {
 
 function readMonthlyBookings() {
   const sheet = getSheet(SHEET.MONTHLY_BOOKINGS);
+  if (!sheet) return [];
   const data  = sheet.getDataRange().getValues();
   if (data.length <= 1) return [];
   return data.slice(1).map(r => ({
-    id:         r[MB.ID],
-    name:       r[MB.CUST],
-    publicName: r[MB.PUB],
-    phone:      r[MB.PHONE],
-    court:      r[MB.COURT],
+    id:         String(r[MB.ID] || ''),
+    name:       String(r[MB.CUST] || ''),
+    publicName: String(r[MB.PUB] || ''),
+    phone:      String(r[MB.PHONE] || ''),
+    court:      String(r[MB.COURT] || ''),
     weekday:    Number(r[MB.WEEKDAY]),
-    session:    r[MB.SESSION],
+    session:    String(r[MB.SESSION] || ''),
     month:      Number(r[MB.MONTH]),
     year:       Number(r[MB.YEAR]),
-    notes:      r[MB.NOTES],
-    status:     r[MB.STATUS],
-    createdAt:  r[MB.CREATED],
-    updatedAt:  r[MB.UPDATED],
+    notes:      String(r[MB.NOTES] || ''),
+    status:     String(r[MB.STATUS] || ''),
+    createdAt:  formatCellDateTime(r[MB.CREATED]),
+    updatedAt:  formatCellDateTime(r[MB.UPDATED]),
   }));
 }
 

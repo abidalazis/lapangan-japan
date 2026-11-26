@@ -7,7 +7,7 @@
 // ── Spreadsheet ID ──────────────────────────────────────────
 // Ganti nilai ini dengan ID Google Spreadsheet Anda setelah
 // membuat spreadsheet baru.
-const SPREADSHEET_ID = 'GANTI_DENGAN_ID_SPREADSHEET_ANDA';
+const SPREADSHEET_ID = '1omOnVcmKtVlxRfgs3t6D63zm3T0zFECMF5xhPrtJYGk';
 
 // ── Sheet names ─────────────────────────────────────────────
 const SHEET = {
@@ -40,16 +40,12 @@ const WEEKDAY_ID    = ['Minggu','Senin','Selasa','Rabu','Kamis','Jumat','Sabtu']
 // ── doGet ────────────────────────────────────────────────────
 function doGet(e) {
   const page = e && e.parameter && e.parameter.page ? e.parameter.page : 'public';
-  if (page === 'admin') {
-    return HtmlService.createTemplateFromFile('admin')
-      .evaluate()
-      .setTitle('Admin — Lapangan Bulutangkis Japan')
-      .addMetaTag('viewport', 'width=device-width, initial-scale=1')
-      .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
-  }
-  return HtmlService.createTemplateFromFile('index')
+  const appUrl = ScriptApp.getService().getUrl() || '';
+  const tpl = HtmlService.createTemplateFromFile(page === 'admin' ? 'admin' : 'index');
+  tpl.appUrl = appUrl;
+  return tpl
     .evaluate()
-    .setTitle('Lapangan Bulutangkis Japan')
+    .setTitle(page === 'admin' ? 'Admin — Lapangan Bulutangkis Japan' : 'Lapangan Bulutangkis Japan')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1')
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
 }
