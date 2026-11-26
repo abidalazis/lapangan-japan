@@ -13,6 +13,7 @@
     pendingSlot: null,   // { date, court, courtLabel, session, sessionLabel }
     lastBookingId: null,
     waUrl: null,
+    scheduleCache: {},   // { 'YYYY-MM-DD': slots[] }
   };
 
   // ── Helpers ──────────────────────────────────────────────
@@ -64,28 +65,45 @@
     $('datePicker').value      = d;
   }
 
-  // ── Load & render schedule ───────────────────────────────
-  function loadSchedule() {
+  // ── Load & render schedule (dengan cache prefetch) ───────
+  function loadSchedule(forceRefresh) {
+    if (!forceRefresh && state.scheduleCache[state.currentDate]) {
+      $('loadingSchedule').classList.add('hidden');
+      $('scheduleError').classList.add('hidden');
+      renderSlots(state.scheduleCache[state.currentDate]);
+      return;
+    }
+
     $('scheduleGrid').classList.add('hidden');
     $('scheduleError').classList.add('hidden');
     $('loadingSchedule').classList.remove('hidden');
 
+    const startDate = addDays(state.currentDate, -7);
+    const endDate   = addDays(state.currentDate, 45);
+    const targetDate = state.currentDate;
+
     google.script.run
-      .withSuccessHandler(onScheduleLoaded)
+      .withSuccessHandler(function(res) {
+        $('loadingSchedule').classList.add('hidden');
+        if (!res || !res.ok || !res.schedules) {
+          $('scheduleError').textContent = (res && res.error) || 'Gagal memuat jadwal.';
+          $('scheduleError').classList.remove('hidden');
+          return;
+        }
+        Object.keys(res.schedules).forEach(function(d) {
+          state.scheduleCache[d] = res.schedules[d];
+        });
+        if (state.currentDate === targetDate) {
+          renderSlots(state.scheduleCache[targetDate] || []);
+        }
+      })
       .withFailureHandler(onScheduleError)
-      .getScheduleForDate(state.currentDate);
+      .getScheduleRange(startDate, endDate);
   }
 
-  function onScheduleLoaded(res) {
-    $('loadingSchedule').classList.add('hidden');
-    if (!res || !res.ok) {
-      $('scheduleError').textContent = (res && res.error) || 'Gagal memuat jadwal.';
-      $('scheduleError').classList.remove('hidden');
-      return;
-    }
-
-    const today  = todayStr();
-    const canBook = isSameMonth(state.currentDate, today) && state.currentDate >= today;
+  function renderSlots(slots) {
+    const today   = todayStr();
+    const canBook = state.currentDate >= today;
 
     // Group slots per court
     const courts = ['COURT_1', 'COURT_2'];
@@ -93,7 +111,7 @@
     grid.innerHTML = '';
 
     courts.forEach(courtKey => {
-      const courtSlots = res.slots.filter(s => s.court === courtKey);
+      const courtSlots = slots.filter(s => s.court === courtKey);
       const card = document.createElement('div');
       card.className = 'court-card';
       card.innerHTML = `<div class="court-title">🏸 ${courtSlots[0]?.courtLabel || courtKey}</div>`;
@@ -137,13 +155,6 @@
 
       grid.appendChild(card);
     });
-
-    if (!canBook && state.currentDate >= today) {
-      const note = document.createElement('p');
-      note.style.cssText = 'text-align:center;color:var(--text-muted);font-size:0.85rem;';
-      note.textContent = 'Pemesanan hanya tersedia untuk bulan berjalan.';
-      grid.appendChild(note);
-    }
 
     grid.classList.remove('hidden');
 
@@ -222,9 +233,10 @@
     }
 
     state.lastBookingId = res.bookingId;
+    state.scheduleCache = {}; // bersihkan cache agar status PENDING langsung tampil
     hideModal('modalBooking');
     openWhatsApp();
-    loadSchedule(); // refresh jadwal
+    loadSchedule(true); // refresh jadwal
   }
 
   function onBookingError(err) {

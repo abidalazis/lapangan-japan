@@ -17,14 +17,9 @@ function createCustomerBooking(params) {
       return { ok: false, error: 'Semua data wajib diisi.' };
     }
 
-    // Validasi tanggal: harus bulan berjalan dan belum lewat
+    // Validasi tanggal: tidak boleh tanggal yang sudah lewat (boleh pesan bulan depan dst)
     const today  = todayJakarta();
-    const todayD = new Date(today);
-    const bookD  = new Date(date);
-    const tMonth = today.substring(0,7);
-    const bMonth = date.substring(0,7);
-    if (bookD < todayD)       return { ok: false, error: 'Tidak dapat memesan tanggal yang sudah lewat.' };
-    if (bMonth !== tMonth)    return { ok: false, error: 'Pemesanan hanya untuk bulan kalender berjalan.' };
+    if (date < today) return { ok: false, error: 'Tidak dapat memesan tanggal yang sudah lewat.' };
 
     // Validasi court & session
     if (!Object.values(COURT).includes(court) || court === COURT.ALL)       return { ok: false, error: 'Lapangan tidak valid.' };

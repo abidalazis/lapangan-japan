@@ -14,6 +14,7 @@
     username: sessionStorage.getItem('agy_user') || null,
     editBookingId: null,
     confirmCb: null,
+    jadwalCache: {},
   };
 
   // ── Helpers ──────────────────────────────────────────────
@@ -21,6 +22,15 @@
 
   function todayStr() {
     var d = new Date();
+    return d.getFullYear() + '-' +
+      String(d.getMonth() + 1).padStart(2, '0') + '-' +
+      String(d.getDate()).padStart(2, '0');
+  }
+
+  function addDays(dateStr, n) {
+    var p = String(dateStr).split('-').map(Number);
+    var d = new Date(p[0], p[1] - 1, p[2]);
+    d.setDate(d.getDate() + n);
     return d.getFullYear() + '-' +
       String(d.getMonth() + 1).padStart(2, '0') + '-' +
       String(d.getDate()).padStart(2, '0');
@@ -89,12 +99,14 @@
     el('adminUser').textContent = '\uD83D\uDC64 ' + (username || '');
     el('dashDate').value   = todayStr();
     el('jadwalDate').value = todayStr();
-    // Set tahun di form bulanan (elemen baru visible)
-    var mbYear = el('mbYear');
-    if (mbYear) mbYear.value = new Date().getFullYear();
+    // Set bulan & tahun di form bulanan (elemen baru visible)
+    var mbMonth = el('mbMonth');
+    var mbYear  = el('mbYear');
+    if (mbMonth) mbMonth.value = String(new Date().getMonth() + 1);
+    if (mbYear)  mbYear.value  = new Date().getFullYear();
     loadDashboard();
     loadPengajuan();
-    loadJadwal();
+    loadJadwal(true);
     loadClosures();
     loadSettings();
   }
@@ -222,7 +234,7 @@
     dlgConfirm('Setujui Booking', 'Setujui pengajuan ini? Status akan menjadi BOOKED.', function() {
       google.script.run
         .withSuccessHandler(function(res) {
-          if (res && res.ok) { showToast('Booking disetujui!','ok'); loadPengajuan(); loadDashboard(); loadJadwal(); }
+          if (res && res.ok) { state.jadwalCache = {}; showToast('Booking disetujui!','ok'); loadPengajuan(); loadDashboard(); loadJadwal(true); }
           else showToast((res && res.error) || 'Gagal.','err');
         })
         .approveBooking(state.token, id);
@@ -233,86 +245,107 @@
     dlgConfirm('Tolak Booking', 'Tolak pengajuan ini? Slot akan kembali tersedia.', function() {
       google.script.run
         .withSuccessHandler(function(res) {
-          if (res && res.ok) { showToast('Booking ditolak.','ok'); loadPengajuan(); loadDashboard(); loadJadwal(); }
+          if (res && res.ok) { state.jadwalCache = {}; showToast('Booking ditolak.','ok'); loadPengajuan(); loadDashboard(); loadJadwal(true); }
           else showToast((res && res.error) || 'Gagal.','err');
         })
         .rejectBooking(state.token, id);
     });
   };
 
-  // ── Kelola Jadwal ─────────────────────────────────────────
-  function loadJadwal() {
+  // ── Kelola Jadwal (dengan cache prefetch) ─────────────────
+  function loadJadwal(forceRefresh) {
     var date = el('jadwalDate').value;
     if (!date) return;
+    if (!forceRefresh && state.jadwalCache[date]) {
+      el('loadJadwal').classList.add('hidden');
+      renderJadwalSlots(state.jadwalCache[date]);
+      return;
+    }
     el('loadJadwal').classList.remove('hidden');
     el('jadwalGrid').innerHTML = '';
+
+    var startDate = addDays(date, -7);
+    var endDate   = addDays(date, 38);
+    var targetDate = date;
 
     google.script.run
       .withSuccessHandler(function(res) {
         el('loadJadwal').classList.add('hidden');
-        if (!res || !res.ok) { showToast((res && res.error) || 'Gagal.','err'); return; }
-
-        var grid = el('jadwalGrid');
-        grid.innerHTML = '';
-        ['COURT_1','COURT_2'].forEach(function(courtKey) {
-          var courtSlots = res.slots.filter(function(s) { return s.court === courtKey; });
-          var card = document.createElement('div');
-          card.className = 'court-card';
-          var cLabel = courtSlots.length > 0 ? courtSlots[0].courtLabel : courtKey;
-          card.innerHTML = '<div class="court-title">\uD83C\uDFF8 ' + escHtml(cLabel) + '</div>';
-
-          courtSlots.forEach(function(slot) {
-            var row = document.createElement('div');
-            row.className = 'session-row';
-            var icon = slot.session === 'MORNING' ? '\uD83C\uDF05' : slot.session === 'AFTERNOON' ? '\u2600\uFE0F' : '\uD83C\uDF19';
-
-            var badgeClass = 'badge-available', badgeText = 'Tersedia';
-            if (slot.status === 'PENDING') { badgeClass = 'badge-pending'; badgeText = 'Menunggu'; }
-            if (slot.status === 'BOOKED')  { badgeClass = 'badge-booked';  badgeText = 'Terisi'; }
-            if (slot.status === 'CLOSED')  { badgeClass = 'badge-closed';  badgeText = 'Ditutup'; }
-
-            var detail = '';
-            if (slot.bookingData) {
-              detail = '<div class="slot-name">\uD83D\uDC64 ' + escHtml(slot.bookingData.name) + ' \u00B7 ' + escHtml(slot.bookingData.source || '') + '</div>';
-            } else if (slot.closureData) {
-              detail = '<div class="slot-name">\uD83D\uDCCC ' + escHtml((slot.closureData && slot.closureData.reason) || 'Ditutup') + '</div>';
-            }
-
-            var actions = '';
-            if (slot.bookingData) {
-              var bdStr = escHtml(JSON.stringify(slot.bookingData));
-              var slStr = escHtml(JSON.stringify({date:slot.date,court:slot.court,session:slot.session}));
-              actions =
-                '<button class="btn btn-edit btn-sm" onclick="openEditBooking(\'' + bdStr + '\',\'' + slStr + '\')">Edit</button>' +
-                '<button class="btn btn-delete btn-sm" onclick="doDeleteBooking(\'' + escHtml(slot.bookingData.id) + '\')">Hapus</button>';
-              if (slot.status === 'PENDING') {
-                actions +=
-                  '<button class="btn btn-approve btn-sm" onclick="doApprove(\'' + escHtml(slot.bookingData.id) + '\')">Setujui</button>' +
-                  '<button class="btn btn-reject btn-sm" onclick="doReject(\'' + escHtml(slot.bookingData.id) + '\')">Tolak</button>';
-              }
-            } else if (slot.closureData) {
-              actions = '<button class="btn btn-sm" style="background:var(--available-bg);color:var(--available-txt);" onclick="doRemoveClosure(\'' + escHtml(slot.closureData.id) + '\')">\uD83D\uDD13 Buka</button>';
-            }
-
-            row.innerHTML =
-              '<div class="session-icon">' + icon + '</div>' +
-              '<div class="session-label">' + escHtml(slot.sessionLabel) + '</div>' +
-              '<div class="slot-status"><span class="badge ' + badgeClass + '">' + badgeText + '</span>' + detail + '</div>' +
-              '<div class="action-btns" style="flex-wrap:wrap;">' + actions + '</div>';
-            card.appendChild(row);
-          });
-          grid.appendChild(card);
+        if (!res || !res.ok || !res.schedules) { showToast((res && res.error) || 'Gagal.','err'); return; }
+        Object.keys(res.schedules).forEach(function(d) {
+          state.jadwalCache[d] = res.schedules[d];
         });
+        if (el('jadwalDate').value === targetDate) {
+          renderJadwalSlots(state.jadwalCache[targetDate] || []);
+        }
       })
       .withFailureHandler(function() {
         el('loadJadwal').classList.add('hidden');
         showToast('Gagal memuat jadwal.','err');
       })
-      .getScheduleForDateAdmin(state.token, el('jadwalDate').value);
+      .getScheduleRangeAdmin(state.token, startDate, endDate);
   }
 
-  el('btnLoadJadwal').addEventListener('click', loadJadwal);
-  el('jadwalDate').addEventListener('change', loadJadwal);
+  function renderJadwalSlots(slots) {
+    var grid = el('jadwalGrid');
+    grid.innerHTML = '';
+    ['COURT_1','COURT_2'].forEach(function(courtKey) {
+      var courtSlots = slots.filter(function(s) { return s.court === courtKey; });
+      var card = document.createElement('div');
+      card.className = 'court-card';
+      var cLabel = courtSlots.length > 0 ? courtSlots[0].courtLabel : courtKey;
+      card.innerHTML = '<div class="court-title">\uD83C\uDFF8 ' + escHtml(cLabel) + '</div>';
+
+      courtSlots.forEach(function(slot) {
+        var row = document.createElement('div');
+        row.className = 'session-row';
+        var icon = slot.session === 'MORNING' ? '\uD83C\uDF05' : slot.session === 'AFTERNOON' ? '\u2600\uFE0F' : '\uD83C\uDF19';
+
+        var badgeClass = 'badge-available', badgeText = 'Tersedia';
+        if (slot.status === 'PENDING') { badgeClass = 'badge-pending'; badgeText = 'Menunggu'; }
+        if (slot.status === 'BOOKED')  { badgeClass = 'badge-booked';  badgeText = 'Terisi'; }
+        if (slot.status === 'CLOSED')  { badgeClass = 'badge-closed';  badgeText = 'Ditutup'; }
+
+        var detail = '';
+        if (slot.bookingData) {
+          detail = '<div class="slot-name">\uD83D\uDC64 ' + escHtml(slot.bookingData.name) + ' \u00B7 ' + escHtml(slot.bookingData.source || '') + '</div>';
+        } else if (slot.closureData) {
+          detail = '<div class="slot-name">\uD83D\uDCCC ' + escHtml((slot.closureData && slot.closureData.reason) || 'Ditutup') + '</div>';
+        }
+
+        var actions = '';
+        if (slot.bookingData) {
+          if (slot.bookingData.isRecurring) {
+            actions = '<button class="btn btn-delete btn-sm" onclick="doDeleteMonthly(\'' + escHtml(slot.bookingData.id) + '\')">Hapus Bulanan</button>';
+          } else {
+            var bdStr = escHtml(JSON.stringify(slot.bookingData));
+            var slStr = escHtml(JSON.stringify({date:slot.date,court:slot.court,session:slot.session}));
+            actions =
+              '<button class="btn btn-edit btn-sm" onclick="openEditBooking(\'' + bdStr + '\',\'' + slStr + '\')">Edit</button>' +
+              '<button class="btn btn-delete btn-sm" onclick="doDeleteBooking(\'' + escHtml(slot.bookingData.id) + '\')">Hapus</button>';
+            if (slot.status === 'PENDING') {
+              actions +=
+                '<button class="btn btn-approve btn-sm" onclick="doApprove(\'' + escHtml(slot.bookingData.id) + '\')">Setujui</button>' +
+                '<button class="btn btn-reject btn-sm" onclick="doReject(\'' + escHtml(slot.bookingData.id) + '\')">Tolak</button>';
+            }
+          }
+        } else if (slot.closureData) {
+          actions = '<button class="btn btn-sm" style="background:var(--available-bg);color:var(--available-txt);" onclick="doRemoveClosure(\'' + escHtml(slot.closureData.id) + '\')">\uD83D\uDD13 Buka</button>';
+        }
+
+        row.innerHTML =
+          '<div class="session-icon">' + icon + '</div>' +
+          '<div class="session-label">' + escHtml(slot.sessionLabel) + '</div>' +
+          '<div class="slot-status"><span class="badge ' + badgeClass + '">' + badgeText + '</span>' + detail + '</div>' +
+          '<div class="action-btns" style="flex-wrap:wrap;">' + actions + '</div>';
+        card.appendChild(row);
+      });
+      grid.appendChild(card);
+    });
+  }
+
+  el('btnLoadJadwal').addEventListener('click', function() { loadJadwal(true); });
+  el('jadwalDate').addEventListener('change', function() { loadJadwal(false); });
 
   // ── Booking Manual ────────────────────────────────────────
   el('btnAddManual').addEventListener('click', function() {
@@ -363,7 +396,7 @@
       google.script.run
         .withSuccessHandler(function(res) {
           el('btnSaveManual').disabled = false;
-          if (res && res.ok) { closeModal('modalManual'); showToast('Booking diperbarui.','ok'); loadJadwal(); loadDashboard(); }
+          if (res && res.ok) { state.jadwalCache = {}; closeModal('modalManual'); showToast('Booking diperbarui.','ok'); loadJadwal(true); loadDashboard(); }
           else showErr('manualError', (res && res.error) || 'Gagal.');
         })
         .editBooking(state.token, state.editBookingId, params);
@@ -371,7 +404,7 @@
       google.script.run
         .withSuccessHandler(function(res) {
           el('btnSaveManual').disabled = false;
-          if (res && res.ok) { closeModal('modalManual'); showToast('Booking berhasil disimpan.','ok'); loadJadwal(); loadDashboard(); }
+          if (res && res.ok) { state.jadwalCache = {}; closeModal('modalManual'); showToast('Booking berhasil disimpan.','ok'); loadJadwal(true); loadDashboard(); }
           else showErr('manualError', (res && res.error) || 'Gagal.');
         })
         .createManualBooking(state.token, params);
@@ -382,7 +415,7 @@
     dlgConfirm('Hapus Booking', 'Hapus booking ini? Data akan ditandai CANCELLED.', function() {
       google.script.run
         .withSuccessHandler(function(res) {
-          if (res && res.ok) { showToast('Booking dihapus.','ok'); loadJadwal(); loadDashboard(); }
+          if (res && res.ok) { state.jadwalCache = {}; showToast('Booking dihapus.','ok'); loadJadwal(true); loadDashboard(); }
           else showToast((res && res.error) || 'Gagal.','err');
         })
         .deleteBooking(state.token, id);
@@ -411,9 +444,10 @@
     google.script.run
       .withSuccessHandler(function(res) {
         if (res && res.ok) {
+          state.jadwalCache = {};
           closeModal('modalClosure');
           showToast('Slot ditutup.','ok');
-          loadJadwal(); loadClosures();
+          loadJadwal(true); loadClosures(); loadDashboard();
         } else {
           var msg = (res && res.error) || 'Gagal menutup slot.';
           if (res && res.affectedBookings && res.affectedBookings.length > 0) {
@@ -454,7 +488,7 @@
     dlgConfirm('Buka Slot', 'Buka kembali slot ini?', function() {
       google.script.run
         .withSuccessHandler(function(res) {
-          if (res && res.ok) { showToast('Slot dibuka kembali.','ok'); loadClosures(); loadJadwal(); }
+          if (res && res.ok) { state.jadwalCache = {}; showToast('Slot dibuka kembali.','ok'); loadClosures(); loadJadwal(true); loadDashboard(); }
           else showToast((res && res.error) || 'Gagal.','err');
         })
         .removeClosure(state.token, id);
@@ -489,11 +523,16 @@
         el('btnSaveBulanan').disabled = false;
         el('btnSaveBulanan').textContent = '\uD83D\uDCBE Simpan Booking Bulanan';
         if (res && res.ok) {
+          state.jadwalCache = {};
           el('formBulanan').reset();
-          var mbYear = el('mbYear');
-          if (mbYear) mbYear.value = new Date().getFullYear();
-          showToast('Booking bulanan berhasil! ' + (res.dates ? res.dates.length : 0) + ' tanggal dibuat.', 'ok');
+          var mbMonth = el('mbMonth');
+          var mbYear  = el('mbYear');
+          if (mbMonth) mbMonth.value = String(new Date().getMonth() + 1);
+          if (mbYear)  mbYear.value  = new Date().getFullYear();
+          showToast('Booking bulanan berhasil! Berlaku mulai bulan tersebut dan seterusnya.', 'ok');
           loadMonthlyBookings();
+          loadJadwal(true);
+          loadDashboard();
         } else {
           showErr('mbError', (res && res.error) || 'Gagal membuat booking bulanan.');
         }
@@ -522,7 +561,7 @@
             '<td>' + escHtml(mb.courtLabel) + '</td>' +
             '<td>' + escHtml(mb.weekdayLabel) + '</td>' +
             '<td>' + escHtml(mb.sessionLabel) + '</td>' +
-            '<td>' + escHtml(mb.month + '/' + mb.year) + '</td>' +
+            '<td>' + escHtml(mb.month + '/' + mb.year + ' (Berlanjut)') + '</td>' +
             '<td><button class="btn btn-delete btn-sm" onclick="doDeleteMonthly(\'' + escHtml(mb.id) + '\')">Hapus</button></td>' +
           '</tr>';
         }).join('');
@@ -532,11 +571,11 @@
 
   window.doDeleteMonthly = function(id) {
     dlgConfirm('Hapus Booking Bulanan',
-      'Hapus booking bulanan ini? Semua slot hasil yang belum lewat juga akan dibatalkan.',
+      'Hapus booking bulanan ini? Slot rutin akan langsung tersedia kembali untuk bulan ini dan bulan-bulan berikutnya.',
       function() {
         google.script.run
           .withSuccessHandler(function(res) {
-            if (res && res.ok) { showToast('Booking bulanan dihapus.','ok'); loadMonthlyBookings(); loadJadwal(); }
+            if (res && res.ok) { state.jadwalCache = {}; showToast('Booking bulanan dihapus.','ok'); loadMonthlyBookings(); loadJadwal(true); loadDashboard(); }
             else showToast((res && res.error) || 'Gagal.','err');
           })
           .deleteMonthlyBooking(state.token, id);

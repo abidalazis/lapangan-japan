@@ -101,14 +101,27 @@ function updateBookingRow(rowNum, fields) {
   });
 }
 
-/** Apakah slot dikunci? */
-function isSlotLocked(bookings, closures, date, court, session) {
-  const activeBooking = bookings.find(b =>
-    b.date === date && b.court === court && b.session === session &&
-    (b.status === STATUS.PENDING || b.status === STATUS.BOOKED)
-  );
-  if (activeBooking) return { locked: true, reason: activeBooking.status, booking: activeBooking };
+/** Cari booking bulanan aktif yang berlaku untuk tanggal/lapangan/sesi tertentu. */
+function getActiveMonthlyForSlot(monthlyBookings, dateStr, court, session) {
+  if (!monthlyBookings || monthlyBookings.length === 0) return null;
+  const parts = String(dateStr).split('-');
+  if (parts.length !== 3) return null;
+  const y = Number(parts[0]);
+  const m = Number(parts[1]);
+  const d = new Date(y, m - 1, Number(parts[2]));
+  const wd = d.getDay();
 
+  return monthlyBookings.find(mb =>
+    mb.status === STATUS.ACTIVE &&
+    mb.court === court &&
+    mb.session === session &&
+    mb.weekday === wd &&
+    (y > mb.year || (y === mb.year && m >= mb.month))
+  ) || null;
+}
+
+/** Apakah slot dikunci? */
+function isSlotLocked(bookings, closures, date, court, session, monthlyBookings) {
   const activeClosure = closures.find(c =>
     c.status === STATUS.ACTIVE &&
     c.date === date &&
@@ -117,124 +130,185 @@ function isSlotLocked(bookings, closures, date, court, session) {
   );
   if (activeClosure) return { locked: true, reason: 'CLOSED', closure: activeClosure };
 
+  const activeBooking = bookings.find(b =>
+    b.date === date && b.court === court && b.session === session &&
+    (b.status === STATUS.PENDING || b.status === STATUS.BOOKED)
+  );
+  if (activeBooking) return { locked: true, reason: activeBooking.status, booking: activeBooking };
+
+  const mbList = monthlyBookings || readMonthlyBookings();
+  const activeMonthly = getActiveMonthlyForSlot(mbList, date, court, session);
+  if (activeMonthly) return { locked: true, reason: STATUS.BOOKED, monthlyBooking: activeMonthly };
+
   return { locked: false };
+}
+
+/** Bangun map booking aktif untuk lookup O(1). */
+function _buildActiveBookingMap(bookings) {
+  const map = {};
+  bookings.forEach(b => {
+    if (b.status === STATUS.PENDING || b.status === STATUS.BOOKED) {
+      map[b.date + '|' + b.court + '|' + b.session] = b;
+    }
+  });
+  return map;
+}
+
+/** Bangun array 6 slot untuk satu tanggal. */
+function _buildSlotsForDate(dateStr, bookingMap, activeClosures, activeMonthlyList, isAdmin) {
+  const courts   = [COURT.COURT_1, COURT.COURT_2];
+  const sessions = [SESSION.MORNING, SESSION.AFTERNOON, SESSION.NIGHT];
+  const slots = [];
+
+  courts.forEach(court => {
+    sessions.forEach(session => {
+      const activeClosure = activeClosures.find(c =>
+        c.date === dateStr &&
+        (c.court === court || c.court === COURT.ALL) &&
+        (c.session === session || c.session === SESSION.ALL)
+      );
+      const activeBooking = bookingMap[dateStr + '|' + court + '|' + session] || null;
+      const activeMonthly = activeBooking ? null : getActiveMonthlyForSlot(activeMonthlyList, dateStr, court, session);
+
+      let status = 'AVAILABLE';
+      let publicName = '';
+      let closureReason = '';
+      let bookingData = null;
+      let closureData = null;
+
+      if (activeClosure) {
+        status = 'CLOSED';
+        closureReason = activeClosure.reason || '';
+        if (isAdmin) closureData = { id: activeClosure.id, reason: activeClosure.reason };
+      } else if (activeBooking) {
+        status = activeBooking.status;
+        if (activeBooking.status === STATUS.BOOKED) {
+          publicName = activeBooking.publicName || activeBooking.name;
+        }
+        if (isAdmin) {
+          bookingData = {
+            id: activeBooking.id, name: activeBooking.name,
+            publicName: activeBooking.publicName, phone: activeBooking.phone,
+            source: activeBooking.source, notes: activeBooking.notes,
+            createdAt: activeBooking.createdAt, monthlyId: activeBooking.monthlyId,
+            isRecurring: false,
+          };
+        }
+      } else if (activeMonthly) {
+        status = STATUS.BOOKED;
+        publicName = activeMonthly.publicName || activeMonthly.name;
+        if (isAdmin) {
+          bookingData = {
+            id: activeMonthly.id, name: activeMonthly.name,
+            publicName: activeMonthly.publicName, phone: activeMonthly.phone,
+            source: SOURCE.MONTHLY, notes: activeMonthly.notes,
+            createdAt: activeMonthly.createdAt, monthlyId: activeMonthly.id,
+            isRecurring: true,
+          };
+        }
+      }
+
+      const slotObj = {
+        date:         dateStr,
+        court,
+        courtLabel:   COURT_LABEL[court],
+        session,
+        sessionLabel: SESSION_LABEL[session],
+        status,
+        publicName,
+      };
+      if (isAdmin) {
+        slotObj.bookingData = bookingData;
+        slotObj.closureData = closureData;
+      } else {
+        slotObj.closureReason = closureReason;
+      }
+      slots.push(slotObj);
+    });
+  });
+
+  return slots;
+}
+
+/** Daftar YYYY-MM-DD dari startDate s/d endDate (maks 90 hari). */
+function _enumerateDates(startDate, endDate) {
+  const dates = [];
+  const p1 = String(startDate).split('-').map(Number);
+  const p2 = String(endDate).split('-').map(Number);
+  const cur = new Date(p1[0], p1[1] - 1, p1[2]);
+  const end = new Date(p2[0], p2[1] - 1, p2[2]);
+  let guard = 0;
+  while (cur <= end && guard < 90) {
+    dates.push(Utilities.formatDate(cur, 'Asia/Jakarta', 'yyyy-MM-dd'));
+    cur.setDate(cur.getDate() + 1);
+    guard++;
+  }
+  return dates;
 }
 
 // ── Public API ───────────────────────────────────────────────
 
 /**
  * Ambil data jadwal untuk satu tanggal (publik).
- * Tidak mengembalikan data sensitif (nomor HP pelanggan).
  */
 function getScheduleForDate(dateStr) {
   try {
-    const bookings = readBookings();
-    const closures = readClosures();
-    const courts   = [COURT.COURT_1, COURT.COURT_2];
-    const sessions = [SESSION.MORNING, SESSION.AFTERNOON, SESSION.NIGHT];
-    const slots = [];
-
-    courts.forEach(court => {
-      sessions.forEach(session => {
-        const activeBooking = bookings.find(b =>
-          b.date === dateStr && b.court === court && b.session === session &&
-          (b.status === STATUS.PENDING || b.status === STATUS.BOOKED)
-        );
-        const activeClosure = closures.find(c =>
-          c.status === STATUS.ACTIVE &&
-          c.date === dateStr &&
-          (c.court === court || c.court === COURT.ALL) &&
-          (c.session === session || c.session === SESSION.ALL)
-        );
-
-        let status = 'AVAILABLE';
-        let publicName = '';
-        let closureReason = '';
-
-        if (activeClosure) {
-          status = 'CLOSED';
-          closureReason = activeClosure.reason || '';
-        } else if (activeBooking) {
-          status = activeBooking.status; // PENDING atau BOOKED
-          if (activeBooking.status === STATUS.BOOKED) {
-            publicName = activeBooking.publicName || activeBooking.name;
-          }
-        }
-
-        slots.push({
-          date:          dateStr,
-          court,
-          courtLabel:    COURT_LABEL[court],
-          session,
-          sessionLabel:  SESSION_LABEL[session],
-          status,
-          publicName,
-          closureReason,
-        });
-      });
-    });
-
-    return { ok: true, date: dateStr, slots };
+    const bookingMap     = _buildActiveBookingMap(readBookings());
+    const activeClosures = readClosures().filter(c => c.status === STATUS.ACTIVE);
+    const activeMonthly  = readMonthlyBookings().filter(m => m.status === STATUS.ACTIVE);
+    return { ok: true, date: dateStr, slots: _buildSlotsForDate(dateStr, bookingMap, activeClosures, activeMonthly, false) };
   } catch(err) {
     return { ok: false, error: err.message };
   }
 }
 
 /**
- * Ambil data jadwal untuk range tanggal (admin view).
+ * Ambil jadwal untuk rentang tanggal sekaligus (publik — mempercepat navigasi hari).
+ */
+function getScheduleRange(startDate, endDate) {
+  try {
+    const bookingMap     = _buildActiveBookingMap(readBookings());
+    const activeClosures = readClosures().filter(c => c.status === STATUS.ACTIVE);
+    const activeMonthly  = readMonthlyBookings().filter(m => m.status === STATUS.ACTIVE);
+    const schedules = {};
+    _enumerateDates(startDate, endDate).forEach(d => {
+      schedules[d] = _buildSlotsForDate(d, bookingMap, activeClosures, activeMonthly, false);
+    });
+    return { ok: true, schedules };
+  } catch(err) {
+    return { ok: false, error: err.message };
+  }
+}
+
+/**
+ * Ambil data jadwal untuk satu tanggal (admin view).
  */
 function getScheduleForDateAdmin(token, dateStr) {
   try {
     requireAdmin(token);
-    const bookings = readBookings();
-    const closures = readClosures();
-    const courts   = [COURT.COURT_1, COURT.COURT_2];
-    const sessions = [SESSION.MORNING, SESSION.AFTERNOON, SESSION.NIGHT];
-    const slots = [];
+    const bookingMap     = _buildActiveBookingMap(readBookings());
+    const activeClosures = readClosures().filter(c => c.status === STATUS.ACTIVE);
+    const activeMonthly  = readMonthlyBookings().filter(m => m.status === STATUS.ACTIVE);
+    return { ok: true, date: dateStr, slots: _buildSlotsForDate(dateStr, bookingMap, activeClosures, activeMonthly, true) };
+  } catch(err) {
+    return { ok: false, error: err.message };
+  }
+}
 
-    courts.forEach(court => {
-      sessions.forEach(session => {
-        const activeBooking = bookings.find(b =>
-          b.date === dateStr && b.court === court && b.session === session &&
-          (b.status === STATUS.PENDING || b.status === STATUS.BOOKED)
-        );
-        const activeClosure = closures.find(c =>
-          c.status === STATUS.ACTIVE &&
-          c.date === dateStr &&
-          (c.court === court || c.court === COURT.ALL) &&
-          (c.session === session || c.session === SESSION.ALL)
-        );
-
-        let status = 'AVAILABLE';
-        let publicName = '';
-        let bookingData = null;
-        let closureData = null;
-
-        if (activeClosure) {
-          status = 'CLOSED';
-          closureData = { id: activeClosure.id, reason: activeClosure.reason };
-        } else if (activeBooking) {
-          status = activeBooking.status;
-          publicName = activeBooking.publicName || activeBooking.name;
-          // Admin boleh lihat detail lengkap
-          bookingData = {
-            id: activeBooking.id, name: activeBooking.name,
-            publicName: activeBooking.publicName, phone: activeBooking.phone,
-            source: activeBooking.source, notes: activeBooking.notes,
-            createdAt: activeBooking.createdAt, monthlyId: activeBooking.monthlyId,
-          };
-        }
-
-        slots.push({
-          date:         dateStr,
-          court, courtLabel: COURT_LABEL[court],
-          session, sessionLabel: SESSION_LABEL[session],
-          status, publicName, bookingData, closureData,
-        });
-      });
+/**
+ * Ambil jadwal rentang tanggal sekaligus (admin view).
+ */
+function getScheduleRangeAdmin(token, startDate, endDate) {
+  try {
+    requireAdmin(token);
+    const bookingMap     = _buildActiveBookingMap(readBookings());
+    const activeClosures = readClosures().filter(c => c.status === STATUS.ACTIVE);
+    const activeMonthly  = readMonthlyBookings().filter(m => m.status === STATUS.ACTIVE);
+    const schedules = {};
+    _enumerateDates(startDate, endDate).forEach(d => {
+      schedules[d] = _buildSlotsForDate(d, bookingMap, activeClosures, activeMonthly, true);
     });
-
-    return { ok: true, date: dateStr, slots };
+    return { ok: true, schedules };
   } catch(err) {
     return { ok: false, error: err.message };
   }
@@ -249,6 +323,7 @@ function getAdminDashboardSummary(token, dateStr) {
     const today = dateStr || todayJakarta();
     const bookings = readBookings();
     const closures = readClosures();
+    const monthlyBookings = readMonthlyBookings();
     const courts   = [COURT.COURT_1, COURT.COURT_2];
     const sessions = [SESSION.MORNING, SESSION.AFTERNOON, SESSION.NIGHT];
     const totalSlots = courts.length * sessions.length;
@@ -257,7 +332,7 @@ function getAdminDashboardSummary(token, dateStr) {
 
     courts.forEach(court => {
       sessions.forEach(session => {
-        const lock = isSlotLocked(bookings, closures, today, court, session);
+        const lock = isSlotLocked(bookings, closures, today, court, session, monthlyBookings);
         if (!lock.locked) { available++; return; }
         if (lock.reason === STATUS.PENDING)  { pending++; return; }
         if (lock.reason === STATUS.BOOKED)   { booked++;  return; }

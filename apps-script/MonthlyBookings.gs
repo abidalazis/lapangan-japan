@@ -49,8 +49,9 @@ function getDatesForWeekdayInMonth(weekday, month, year) {
 }
 
 /**
- * Buat booking bulanan (Admin only).
- * All-or-nothing: jika ada satu slot bentrok, seluruh proses gagal.
+ * Buat booking bulanan berkelanjutan (Admin only).
+ * Otomatis berlaku mulai bulan & tahun yang dipilih dan terus berlanjut
+ * ke bulan-bulan berikutnya sampai dihapus Admin.
  */
 function createMonthlyBooking(token, params) {
   const lock = LockService.getScriptLock();
@@ -65,21 +66,53 @@ function createMonthlyBooking(token, params) {
     if (!Object.values(COURT).includes(court) || court === COURT.ALL) return { ok: false, error: 'Lapangan tidak valid.' };
     if (!Object.values(SESSION).includes(session) || session === SESSION.ALL) return { ok: false, error: 'Sesi tidak valid.' };
     const wd = Number(weekday);
+    const m  = Number(month);
+    const y  = Number(year);
     if (wd < 0 || wd > 6) return { ok: false, error: 'Hari rutin tidak valid.' };
 
-    const dates = getDatesForWeekdayInMonth(wd, Number(month), Number(year));
-    if (dates.length === 0) return { ok: false, error: 'Tidak ada tanggal yang sesuai pada bulan tersebut.' };
+    // Cek bentrok dengan booking bulanan aktif lain pada kombinasi lapangan + hari + sesi yang sama
+    const existingMonthly = readMonthlyBookings().filter(mb =>
+      mb.status === STATUS.ACTIVE &&
+      mb.court === court &&
+      mb.weekday === wd &&
+      mb.session === session
+    );
+    if (existingMonthly.length > 0) {
+      const ex = existingMonthly[0];
+      return {
+        ok: false,
+        error: `Slot ${COURT_LABEL[court]} ${SESSION_LABEL[session]} setiap ${WEEKDAY_ID[wd]} sudah dipakai booking bulanan atas nama ${ex.publicName || ex.name} (mulai ${ex.month}/${ex.year}).`,
+      };
+    }
 
-    // Periksa seluruh slot sebelum menyimpan
+    // Cek bentrok dengan booking reguler atau penutupan yang sudah ada mulai bulan/tahun tersebut ke depan
+    const startStr = y + '-' + String(m).padStart(2, '0') + '-01';
     const bookings = readBookings();
     const closures = readClosures();
     const conflictDates = [];
-    dates.forEach(d => {
-      const lk = isSlotLocked(bookings, closures, d, court, session);
-      if (lk.locked) conflictDates.push(d);
+
+    bookings.forEach(b => {
+      if ((b.status === STATUS.PENDING || b.status === STATUS.BOOKED) &&
+          b.court === court && b.session === session && b.date >= startStr) {
+        const p = b.date.split('-').map(Number);
+        const bd = new Date(p[0], p[1] - 1, p[2]);
+        if (bd.getDay() === wd) conflictDates.push(b.date);
+      }
+    });
+
+    closures.forEach(c => {
+      if (c.status === STATUS.ACTIVE &&
+          (c.court === court || c.court === COURT.ALL) &&
+          (c.session === session || c.session === SESSION.ALL) &&
+          c.date >= startStr) {
+        const p = c.date.split('-').map(Number);
+        const cd = new Date(p[0], p[1] - 1, p[2]);
+        if (cd.getDay() === wd && conflictDates.indexOf(c.date) < 0) conflictDates.push(c.date);
+      }
     });
 
     if (conflictDates.length > 0) {
+      conflictDates.sort();
       return {
         ok: false,
         error: 'Terdapat bentrok pada tanggal berikut: ' + conflictDates.join(', ') + '. Tidak ada booking yang dibuat.',
@@ -87,30 +120,18 @@ function createMonthlyBooking(token, params) {
       };
     }
 
-    // Simpan induk MonthlyBooking
+    // Simpan induk MonthlyBooking (jadwal ke depan diselesaikan otomatis dari data ini)
     const mbId = generateId('MB');
     const now  = nowJakarta();
     getSheet(SHEET.MONTHLY_BOOKINGS).appendRow([
       mbId, name, publicName || name,
       phone ? String(phone).replace(/\D/g,'') : '',
-      court, wd, session, Number(month), Number(year),
+      court, wd, session, m, y,
       notes || '', STATUS.ACTIVE, now, now,
     ]);
 
-    // Simpan semua slot Bookings (batch)
-    const bkSheet = getSheet(SHEET.BOOKINGS);
-    const rows = dates.map(d => [
-      generateId('BK'), SOURCE.MONTHLY, mbId,
-      name, publicName || name,
-      phone ? String(phone).replace(/\D/g,'') : '',
-      d, court, session, STATUS.BOOKED,
-      notes || '', now, now, now, username,
-    ]);
-    if (rows.length > 0) {
-      bkSheet.getRange(bkSheet.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows);
-    }
-
-    logActivity(username, 'MONTHLY_BOOKING', mbId, `Booking bulanan ${name} ${COURT_LABEL[court]} ${SESSION_LABEL[session]} ${WEEKDAY_ID[wd]} ${month}/${year}`);
+    const dates = getDatesForWeekdayInMonth(wd, m, y);
+    logActivity(username, 'MONTHLY_BOOKING', mbId, `Booking bulanan berkelanjutan ${name} ${COURT_LABEL[court]} ${SESSION_LABEL[session]} ${WEEKDAY_ID[wd]} mulai ${m}/${y}`);
     return { ok: true, monthlyBookingId: mbId, dates };
   } catch(err) {
     return { ok: false, error: err.message };

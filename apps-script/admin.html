@@ -186,7 +186,7 @@
               </select>
             </div>
             <div class="form-group">
-              <label>Bulan <span class="required">*</span></label>
+              <label>Mulai Bulan <span class="required">*</span></label>
               <select id="mbMonth" required>
                 <option value="">— Pilih —</option>
                 <option value="1">Januari</option><option value="2">Februari</option>
@@ -198,13 +198,16 @@
               </select>
             </div>
             <div class="form-group">
-              <label>Tahun <span class="required">*</span></label>
-              <input type="number" id="mbYear" min="2024" max="2030" placeholder="2026" required>
+              <label>Mulai Tahun <span class="required">*</span></label>
+              <input type="number" id="mbYear" min="2024" max="2035" placeholder="2026" required>
             </div>
           </div>
           <div class="form-group">
             <label>Catatan (opsional)</label>
             <textarea id="mbNotes" rows="2" maxlength="200"></textarea>
+          </div>
+          <div class="alert alert-info" style="margin-bottom:12px;">
+            ℹ️ Booking bulanan otomatis berlaku terus untuk bulan-bulan berikutnya sampai Anda klik <strong>Hapus</strong>.
           </div>
           <div class="alert alert-error hidden" id="mbError"></div>
           <button type="submit" class="btn btn-primary" id="btnSaveBulanan">💾 Simpan Booking Bulanan</button>
@@ -215,7 +218,7 @@
       <button class="btn btn-outline btn-sm" id="btnRefreshBulanan" style="margin-bottom:8px;">🔄 Muat Ulang</button>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Pelanggan</th><th>Publik</th><th>Lapangan</th><th>Hari</th><th>Sesi</th><th>Bulan/Tahun</th><th>Aksi</th></tr></thead>
+          <thead><tr><th>Pelanggan</th><th>Publik</th><th>Lapangan</th><th>Hari</th><th>Sesi</th><th>Mulai Berlaku</th><th>Aksi</th></tr></thead>
           <tbody id="tbodyBulanan"><tr><td colspan="7" style="text-align:center;color:var(--text-muted);">—</td></tr></tbody>
         </table>
       </div>

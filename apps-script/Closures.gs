@@ -15,14 +15,29 @@ function addClosure(token, params) {
     const { date, court, session, reason } = params;
     if (!date || !court || !session) return { ok: false, error: 'Data penutupan tidak lengkap.' };
 
-    // Periksa booking aktif di slot yang hendak ditutup
+    // Periksa booking aktif (termasuk booking bulanan) di slot yang hendak ditutup
     const bookings = readBookings();
+    const monthlyBookings = readMonthlyBookings();
     const affectedBookings = bookings.filter(b =>
       b.date === date &&
       (b.status === STATUS.PENDING || b.status === STATUS.BOOKED) &&
       (court === COURT.ALL || b.court === court) &&
       (session === SESSION.ALL || b.session === session)
     );
+
+    const courtsToCheck   = court === COURT.ALL ? [COURT.COURT_1, COURT.COURT_2] : [court];
+    const sessionsToCheck = session === SESSION.ALL ? [SESSION.MORNING, SESSION.AFTERNOON, SESSION.NIGHT] : [session];
+    courtsToCheck.forEach(c => {
+      sessionsToCheck.forEach(s => {
+        const mb = getActiveMonthlyForSlot(monthlyBookings, date, c, s);
+        if (mb) {
+          affectedBookings.push({
+            id: mb.id, name: mb.name + ' (Bulanan)', status: STATUS.BOOKED,
+            court: c, session: s,
+          });
+        }
+      });
+    });
 
     if (affectedBookings.length > 0) {
       return {
