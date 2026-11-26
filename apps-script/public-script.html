@@ -1,0 +1,322 @@
+<script>
+// ============================================================
+// public-script.html — Logika frontend halaman publik
+// ============================================================
+
+(function () {
+  'use strict';
+
+  // ── State ────────────────────────────────────────────────
+  const state = {
+    currentDate: todayStr(),
+    settings: null,
+    pendingSlot: null,   // { date, court, courtLabel, session, sessionLabel }
+    lastBookingId: null,
+    waUrl: null,
+  };
+
+  // ── Helpers ──────────────────────────────────────────────
+  function todayStr() {
+    const d = new Date();
+    return d.getFullYear() + '-' +
+      String(d.getMonth() + 1).padStart(2, '0') + '-' +
+      String(d.getDate()).padStart(2, '0');
+  }
+
+  function formatDateID(dateStr) {
+    const months = ['Januari','Februari','Maret','April','Mei','Juni',
+                    'Juli','Agustus','September','Oktober','November','Desember'];
+    const days   = ['Minggu','Senin','Selasa','Rabu','Kamis','Jumat','Sabtu'];
+    const d = new Date(dateStr + 'T00:00:00');
+    return days[d.getDay()] + ', ' + d.getDate() + ' ' + months[d.getMonth()] + ' ' + d.getFullYear();
+  }
+
+  function isSameMonth(a, b) {
+    return a.substring(0,7) === b.substring(0,7);
+  }
+
+  function addDays(dateStr, n) {
+    const d = new Date(dateStr + 'T00:00:00');
+    d.setDate(d.getDate() + n);
+    return d.getFullYear() + '-' +
+      String(d.getMonth() + 1).padStart(2, '0') + '-' +
+      String(d.getDate()).padStart(2, '0');
+  }
+
+  function showToast(msg, type = '') {
+    const t = document.getElementById('toast');
+    t.textContent = msg;
+    t.className = 'toast' + (type ? ' toast-' + type : '');
+    t.classList.remove('hidden');
+    setTimeout(() => t.classList.add('hidden'), 3500);
+  }
+
+  function showModal(id) { document.getElementById(id).classList.remove('hidden'); }
+  function hideModal(id) { document.getElementById(id).classList.add('hidden'); }
+  function $(id)         { return document.getElementById(id); }
+
+  // ── Render date nav ──────────────────────────────────────
+  function renderDateNav() {
+    const today = todayStr();
+    const d = state.currentDate;
+    $('dateLabel').textContent = formatDateID(d);
+    $('dateSub').textContent   = d === today ? '(Hari Ini)' : '';
+    $('datePicker').value      = d;
+  }
+
+  // ── Load & render schedule ───────────────────────────────
+  function loadSchedule() {
+    $('scheduleGrid').classList.add('hidden');
+    $('scheduleError').classList.add('hidden');
+    $('loadingSchedule').classList.remove('hidden');
+
+    google.script.run
+      .withSuccessHandler(onScheduleLoaded)
+      .withFailureHandler(onScheduleError)
+      .getScheduleForDate(state.currentDate);
+  }
+
+  function onScheduleLoaded(res) {
+    $('loadingSchedule').classList.add('hidden');
+    if (!res || !res.ok) {
+      $('scheduleError').textContent = (res && res.error) || 'Gagal memuat jadwal.';
+      $('scheduleError').classList.remove('hidden');
+      return;
+    }
+
+    const today  = todayStr();
+    const canBook = isSameMonth(state.currentDate, today) && state.currentDate >= today;
+
+    // Group slots per court
+    const courts = ['COURT_1', 'COURT_2'];
+    const grid   = $('scheduleGrid');
+    grid.innerHTML = '';
+
+    courts.forEach(courtKey => {
+      const courtSlots = res.slots.filter(s => s.court === courtKey);
+      const card = document.createElement('div');
+      card.className = 'court-card';
+      card.innerHTML = `<div class="court-title">🏸 ${courtSlots[0]?.courtLabel || courtKey}</div>`;
+
+      courtSlots.forEach(slot => {
+        const row = document.createElement('div');
+        row.className = 'session-row';
+
+        const icon = slot.session === 'MORNING' ? '🌅'
+                   : slot.session === 'AFTERNOON' ? '☀️' : '🌙';
+
+        let badgeClass = 'badge-available';
+        let badgeText  = 'Tersedia';
+        if (slot.status === 'PENDING')  { badgeClass = 'badge-pending';   badgeText = 'Menunggu'; }
+        if (slot.status === 'BOOKED')   { badgeClass = 'badge-booked';    badgeText = 'Terisi'; }
+        if (slot.status === 'CLOSED')   { badgeClass = 'badge-closed';    badgeText = 'Ditutup'; }
+
+        const nameHtml = slot.status === 'BOOKED' && slot.publicName
+          ? `<div class="slot-name">👤 ${escHtml(slot.publicName)}</div>`
+          : slot.status === 'CLOSED' && slot.closureReason
+          ? `<div class="slot-name">📌 ${escHtml(slot.closureReason)}</div>`
+          : '';
+
+        const bookBtn = (slot.status === 'AVAILABLE' && canBook)
+          ? `<button class="btn-book" data-court="${slot.court}" data-court-label="${escHtml(slot.courtLabel)}"
+               data-session="${slot.session}" data-session-label="${escHtml(slot.sessionLabel)}"
+               data-date="${slot.date}">Pesan</button>`
+          : '';
+
+        row.innerHTML = `
+          <div class="session-icon">${icon}</div>
+          <div class="session-label">${escHtml(slot.sessionLabel)}</div>
+          <div class="slot-status">
+            <span class="badge ${badgeClass}">${badgeText}</span>
+            ${nameHtml}
+          </div>
+          ${bookBtn}
+        `;
+        card.appendChild(row);
+      });
+
+      grid.appendChild(card);
+    });
+
+    if (!canBook && state.currentDate >= today) {
+      const note = document.createElement('p');
+      note.style.cssText = 'text-align:center;color:var(--text-muted);font-size:0.85rem;';
+      note.textContent = 'Pemesanan hanya tersedia untuk bulan berjalan.';
+      grid.appendChild(note);
+    }
+
+    grid.classList.remove('hidden');
+
+    // Attach book buttons
+    grid.querySelectorAll('.btn-book').forEach(btn => {
+      btn.addEventListener('click', () => openBookingModal({
+        date:         btn.dataset.date,
+        court:        btn.dataset.court,
+        courtLabel:   btn.dataset.courtLabel,
+        session:      btn.dataset.session,
+        sessionLabel: btn.dataset.sessionLabel,
+      }));
+    });
+  }
+
+  function onScheduleError(err) {
+    $('loadingSchedule').classList.add('hidden');
+    $('scheduleError').textContent = 'Terjadi kesalahan koneksi. Coba muat ulang halaman.';
+    $('scheduleError').classList.remove('hidden');
+  }
+
+  // ── Booking modal ────────────────────────────────────────
+  function openBookingModal(slot) {
+    state.pendingSlot = slot;
+    $('slotInfo').innerHTML =
+      `<strong>${escHtml(slot.courtLabel)}</strong> — ${escHtml(slot.sessionLabel)}<br>` +
+      `📅 ${formatDateID(slot.date)}`;
+    $('bookingForm').reset();
+    $('formError').classList.add('hidden');
+    showModal('modalBooking');
+  }
+
+  function escHtml(str) {
+    return String(str)
+      .replace(/&/g,'&amp;').replace(/</g,'&lt;')
+      .replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  }
+
+  // ── Submit booking ───────────────────────────────────────
+  $('bookingForm').addEventListener('submit', function(e) {
+    e.preventDefault();
+    const name  = $('inputName').value.trim();
+    const phone = $('inputPhone').value.trim();
+    const notes = $('inputNotes').value.trim();
+
+    if (!name || !phone) {
+      showFormError('Nama dan nomor WhatsApp wajib diisi.');
+      return;
+    }
+    if (!/^[0-9+\-\s]{6,20}$/.test(phone)) {
+      showFormError('Nomor WhatsApp tidak valid.');
+      return;
+    }
+
+    $('btnSubmit').disabled = true;
+    $('btnSubmit').textContent = 'Memproses…';
+
+    google.script.run
+      .withSuccessHandler(onBookingSuccess)
+      .withFailureHandler(onBookingError)
+      .createCustomerBooking({
+        name, phone, notes,
+        date:    state.pendingSlot.date,
+        court:   state.pendingSlot.court,
+        session: state.pendingSlot.session,
+      });
+  });
+
+  function onBookingSuccess(res) {
+    $('btnSubmit').disabled = false;
+    $('btnSubmit').innerHTML = '<span>📲 Kirim Booking via WhatsApp</span>';
+
+    if (!res || !res.ok) {
+      showFormError(res?.error || 'Gagal membuat booking. Silakan coba lagi.');
+      return;
+    }
+
+    state.lastBookingId = res.bookingId;
+    hideModal('modalBooking');
+    openWhatsApp();
+    loadSchedule(); // refresh jadwal
+  }
+
+  function onBookingError(err) {
+    $('btnSubmit').disabled = false;
+    $('btnSubmit').innerHTML = '<span>📲 Kirim Booking via WhatsApp</span>';
+    showFormError('Terjadi kesalahan. Silakan coba lagi.');
+  }
+
+  function showFormError(msg) {
+    $('formError').textContent = msg;
+    $('formError').className = 'alert alert-error form-error';
+  }
+
+  // ── WhatsApp ─────────────────────────────────────────────
+  function openWhatsApp() {
+    const slot    = state.pendingSlot;
+    const name    = $('inputName').value.trim();
+    const phone   = $('inputPhone').value.trim();
+    const notes   = $('inputNotes').value.trim() || '-';
+    const wa      = state.settings?.adminWhatsapp || '';
+
+    const msg = encodeURIComponent(
+      `Halo Admin Lapangan Bulutangkis Japan, saya ingin mengajukan booking.\n\n` +
+      `Nama: ${name}\n` +
+      `No. WhatsApp: ${phone}\n` +
+      `Tanggal: ${formatDateID(slot.date)}\n` +
+      `Lapangan: ${slot.courtLabel}\n` +
+      `Sesi: ${slot.sessionLabel}\n` +
+      `Catatan: ${notes}\n\n` +
+      `Mohon konfirmasi booking saya. Terima kasih.`
+    );
+
+    if (wa) {
+      state.waUrl = `https://wa.me/${wa}?text=${msg}`;
+      const opened = window.open(state.waUrl, '_blank');
+      $('waRetryWrap').classList.toggle('hidden', !!opened);
+    } else {
+      $('waRetryWrap').classList.add('hidden');
+    }
+
+    showModal('modalSuccess');
+  }
+
+  $('btnRetryWA').addEventListener('click', () => {
+    if (state.waUrl) window.open(state.waUrl, '_blank');
+  });
+
+  $('btnSuccessClose').addEventListener('click', () => {
+    hideModal('modalSuccess');
+    state.pendingSlot = null;
+    state.waUrl = null;
+  });
+
+  // ── Date navigation ──────────────────────────────────────
+  $('btnPrev').addEventListener('click', () => {
+    state.currentDate = addDays(state.currentDate, -1);
+    renderDateNav();
+    loadSchedule();
+  });
+  $('btnNext').addEventListener('click', () => {
+    state.currentDate = addDays(state.currentDate, 1);
+    renderDateNav();
+    loadSchedule();
+  });
+  $('btnToday').addEventListener('click', () => {
+    state.currentDate = todayStr();
+    renderDateNav();
+    loadSchedule();
+  });
+  $('datePicker').addEventListener('change', e => {
+    if (e.target.value) {
+      state.currentDate = e.target.value;
+      renderDateNav();
+      loadSchedule();
+    }
+  });
+  $('btnCloseModal').addEventListener('click', () => hideModal('modalBooking'));
+  $('modalBooking').addEventListener('click', e => {
+    if (e.target === $('modalBooking')) hideModal('modalBooking');
+  });
+
+  // ── Init ─────────────────────────────────────────────────
+  function init() {
+    renderDateNav();
+    loadSchedule();
+    // Load settings untuk WhatsApp number
+    google.script.run
+      .withSuccessHandler(s => { state.settings = s; })
+      .getPublicSettings();
+  }
+
+  init();
+})();
+</script>
+

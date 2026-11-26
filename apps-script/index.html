@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Lapangan Bulutangkis Japan</title>
+<?!= include('styles'); ?>
+</head>
+<body>
+
+<!-- ══ HEADER ════════════════════════════════════════════════ -->
+<header class="site-header">
+  <div class="header-inner">
+    <div class="brand">
+      <span class="brand-icon">🏸</span>
+      <div>
+        <div class="brand-name">Lapangan Bulutangkis Japan</div>
+        <div class="brand-sub">Jadwal &amp; Booking Online</div>
+      </div>
+    </div>
+    <a href="?page=admin" class="btn btn-ghost btn-sm">Admin</a>
+  </div>
+</header>
+
+<!-- ══ MAIN ══════════════════════════════════════════════════ -->
+<main class="container">
+
+  <!-- Navigasi tanggal -->
+  <section class="date-nav card">
+    <button class="btn btn-icon" id="btnPrev" title="Tanggal sebelumnya">&#8249;</button>
+    <div class="date-center">
+      <div class="date-label" id="dateLabel">Memuat...</div>
+      <div class="date-sub" id="dateSub"></div>
+    </div>
+    <button class="btn btn-icon" id="btnNext" title="Tanggal berikutnya">&#8250;</button>
+    <input type="date" id="datePicker" class="date-picker" title="Pilih tanggal">
+    <button class="btn btn-outline btn-sm" id="btnToday">Hari Ini</button>
+  </section>
+
+  <!-- Legend -->
+  <div class="legend">
+    <span class="badge badge-available">Tersedia</span>
+    <span class="badge badge-pending">Menunggu</span>
+    <span class="badge badge-booked">Terisi</span>
+    <span class="badge badge-closed">Ditutup</span>
+  </div>
+
+  <!-- Jadwal -->
+  <section id="scheduleSection">
+    <div class="loading-wrap" id="loadingSchedule">
+      <div class="spinner"></div>
+      <p>Memuat jadwal…</p>
+    </div>
+    <div id="scheduleGrid" class="schedule-grid hidden"></div>
+    <div id="scheduleError" class="alert alert-error hidden"></div>
+  </section>
+
+</main>
+
+<!-- ══ MODAL BOOKING ═════════════════════════════════════════ -->
+<div class="modal-overlay hidden" id="modalBooking">
+  <div class="modal">
+    <div class="modal-header">
+      <h2>Form Booking</h2>
+      <button class="btn-close" id="btnCloseModal">&times;</button>
+    </div>
+    <div class="modal-body">
+      <div class="slot-info" id="slotInfo"></div>
+      <form id="bookingForm" novalidate>
+        <div class="form-group">
+          <label for="inputName">Nama Pemesan <span class="required">*</span></label>
+          <input type="text" id="inputName" placeholder="Nama lengkap" required maxlength="80">
+        </div>
+        <div class="form-group">
+          <label for="inputPhone">No. WhatsApp <span class="required">*</span></label>
+          <input type="tel" id="inputPhone" placeholder="08xxxxxxxxxx" required maxlength="20">
+        </div>
+        <div class="form-group">
+          <label for="inputNotes">Catatan (opsional)</label>
+          <textarea id="inputNotes" placeholder="Tambahan informasi..." rows="2" maxlength="200"></textarea>
+        </div>
+        <div class="form-error hidden" id="formError"></div>
+        <button type="submit" class="btn btn-primary btn-full" id="btnSubmit">
+          <span>📲 Kirim Booking via WhatsApp</span>
+        </button>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- ══ MODAL SUKSES ══════════════════════════════════════════ -->
+<div class="modal-overlay hidden" id="modalSuccess">
+  <div class="modal modal-sm">
+    <div class="modal-header">
+      <h2>Booking Tercatat ✅</h2>
+    </div>
+    <div class="modal-body">
+      <p>Pengajuan booking Anda sudah tercatat sebagai <strong>MENUNGGU</strong>.</p>
+      <div class="alert alert-info">
+        Silakan <strong>kirim pesan WhatsApp</strong> ke Admin untuk konfirmasi.
+        Admin akan memverifikasi dan menghubungi Anda.
+      </div>
+      <div id="waRetryWrap" class="hidden">
+        <button class="btn btn-wa btn-full" id="btnRetryWA">📲 Buka WhatsApp Lagi</button>
+      </div>
+      <button class="btn btn-primary btn-full mt-sm" id="btnSuccessClose">Tutup</button>
+    </div>
+  </div>
+</div>
+
+<!-- ══ TOAST ══════════════════════════════════════════════════ -->
+<div id="toast" class="toast hidden"></div>
+
+<?!= include('public-script'); ?>
+</body>
+</html>
+

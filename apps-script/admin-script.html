@@ -1,0 +1,603 @@
+<script>
+// ============================================================
+// admin-script.html — Logika frontend halaman Admin
+// ============================================================
+
+(function () {
+  'use strict';
+
+  // ── State ────────────────────────────────────────────────
+  const state = {
+    token: sessionStorage.getItem('agy_token') || null,
+    username: sessionStorage.getItem('agy_user') || null,
+    editBookingId: null,
+    confirmCallback: null,
+  };
+
+  // ── Helpers ──────────────────────────────────────────────
+  function $(id) { return document.getElementById(id); }
+
+  function todayStr() {
+    const d = new Date();
+    return d.getFullYear() + '-' +
+      String(d.getMonth() + 1).padStart(2, '0') + '-' +
+      String(d.getDate()).padStart(2, '0');
+  }
+
+  function escHtml(str) {
+    return String(str || '')
+      .replace(/&/g,'&amp;').replace(/</g,'&lt;')
+      .replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  }
+
+  function showToast(msg, type = '') {
+    const t = $('toast');
+    t.textContent = msg;
+    t.className = 'toast' + (type ? ' toast-' + type : '');
+    t.classList.remove('hidden');
+    setTimeout(() => t.classList.add('hidden'), 3500);
+  }
+
+  window.closeModal = id => document.getElementById(id).classList.add('hidden');
+  function openModal(id) { document.getElementById(id).classList.remove('hidden'); }
+
+  function showErr(elId, msg) {
+    const el = $(elId);
+    el.textContent = msg;
+    el.classList.remove('hidden');
+  }
+  function hideEl(id) { $(id).classList.add('hidden'); }
+
+  function confirm(title, msg, cb) {
+    $('confirmTitle').textContent = title;
+    $('confirmMsg').textContent   = msg;
+    state.confirmCallback = cb;
+    openModal('modalConfirm');
+  }
+  $('btnConfirmOk').addEventListener('click', () => {
+    closeModal('modalConfirm');
+    if (state.confirmCallback) state.confirmCallback();
+  });
+
+  // ── Auth ─────────────────────────────────────────────────
+  function checkSession() {
+    if (!state.token) { showLogin(); return; }
+    google.script.run
+      .withSuccessHandler(res => {
+        if (res && res.ok) { showApp(state.username); }
+        else { sessionStorage.clear(); showLogin(); }
+      })
+      .withFailureHandler(() => showLogin())
+      .checkSession(state.token);
+  }
+
+  function showLogin() {
+    $('loginPage').classList.remove('hidden');
+    $('adminApp').classList.add('hidden');
+  }
+
+  function showApp(username) {
+    $('loginPage').classList.add('hidden');
+    $('adminApp').classList.remove('hidden');
+    $('adminUser').textContent = '👤 ' + (username || '');
+    $('dashDate').value = todayStr();
+    $('jadwalDate').value = todayStr();
+    loadDashboard();
+    loadPengajuan();
+    loadClosures();
+    loadSettings();
+  }
+
+  // ── Login form ───────────────────────────────────────────
+  $('loginForm').addEventListener('submit', e => {
+    e.preventDefault();
+    const user = $('loginUser').value.trim();
+    const pass = $('loginPass').value;
+    if (!user || !pass) { showErr('loginError','Username dan password wajib diisi.'); return; }
+    hideEl('loginError');
+    $('btnLogin').disabled = true;
+    $('btnLogin').textContent = 'Memproses…';
+
+    google.script.run
+      .withSuccessHandler(res => {
+        $('btnLogin').disabled = false;
+        $('btnLogin').textContent = 'Masuk';
+        if (res && res.ok) {
+          state.token    = res.token;
+          state.username = user;
+          sessionStorage.setItem('agy_token', res.token);
+          sessionStorage.setItem('agy_user',  user);
+          showApp(user);
+        } else {
+          showErr('loginError', (res && res.error) || 'Login gagal.');
+        }
+      })
+      .withFailureHandler(() => {
+        $('btnLogin').disabled = false;
+        $('btnLogin').textContent = 'Masuk';
+        showErr('loginError','Terjadi kesalahan. Coba lagi.');
+      })
+      .adminLogin(user, pass);
+  });
+
+  $('btnLogout').addEventListener('click', () => {
+    google.script.run.adminLogout(state.token);
+    sessionStorage.clear();
+    state.token = null;
+    showLogin();
+  });
+
+  // ── Page navigation ──────────────────────────────────────
+  window.switchPage = function(page) {
+    document.querySelectorAll('.page-section').forEach(s => s.classList.remove('active'));
+    document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+    $('page-' + page).classList.add('active');
+    document.querySelector(`.nav-btn[data-page="${page}"]`).classList.add('active');
+  };
+  document.querySelectorAll('.nav-btn').forEach(btn => {
+    btn.addEventListener('click', () => switchPage(btn.dataset.page));
+  });
+
+  // ── Dashboard ────────────────────────────────────────────
+  function loadDashboard() {
+    const date = $('dashDate').value || todayStr();
+    google.script.run
+      .withSuccessHandler(res => {
+        if (!res || !res.ok) { showToast(res?.error || 'Gagal memuat dashboard.', 'err'); return; }
+        $('statAvail').textContent = res.available;
+        $('statPend').textContent  = res.pending;
+        $('statBook').textContent  = res.booked;
+        $('statClos').textContent  = res.closed;
+
+        const list = $('dashPendingList');
+        if (!res.pendingList || res.pendingList.length === 0) {
+          list.innerHTML = '<p style="color:var(--text-muted);font-size:0.9rem;">Tidak ada pengajuan menunggu.</p>';
+          return;
+        }
+        list.innerHTML = '<div class="table-wrap"><table>' +
+          '<thead><tr><th>Nama</th><th>Tanggal</th><th>Lapangan</th><th>Sesi</th><th>Aksi</th></tr></thead>' +
+          '<tbody>' + res.pendingList.map(b =>
+            `<tr>
+              <td>${escHtml(b.name)}</td>
+              <td>${escHtml(b.date)}</td>
+              <td>${escHtml(b.courtLabel)}</td>
+              <td>${escHtml(b.sessionLabel)}</td>
+              <td class="action-btns">
+                <button class="btn btn-approve" onclick="doApprove('${b.id}')">Setujui</button>
+                <button class="btn btn-reject"  onclick="doReject('${b.id}')">Tolak</button>
+              </td>
+            </tr>`
+          ).join('') + '</tbody></table></div>';
+      })
+      .withFailureHandler(() => showToast('Gagal memuat dashboard.','err'))
+      .getAdminDashboardSummary(state.token, $('dashDate').value || todayStr());
+  }
+  $('dashDate').addEventListener('change', loadDashboard);
+
+  // ── Pengajuan ────────────────────────────────────────────
+  function loadPengajuan() {
+    hideEl('loadPengajuan');
+    google.script.run
+      .withSuccessHandler(res => {
+        if (!res || !res.ok) { showToast(res?.error || 'Gagal.','err'); return; }
+        const tbody = $('tbodyPengajuan');
+        if (!res.data || res.data.length === 0) {
+          tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;color:var(--text-muted);">Tidak ada pengajuan menunggu.</td></tr>';
+          return;
+        }
+        tbody.innerHTML = res.data.map(b => `
+          <tr>
+            <td>${escHtml(b.name)}</td>
+            <td>${escHtml(b.date)}</td>
+            <td>${escHtml(b.courtLabel)}</td>
+            <td>${escHtml(b.sessionLabel)}</td>
+            <td>${escHtml(b.phone)}</td>
+            <td>${escHtml(b.notes || '—')}</td>
+            <td style="font-size:0.75rem;">${escHtml(String(b.createdAt).substring(0,16))}</td>
+            <td class="action-btns">
+              <button class="btn btn-approve" onclick="doApprove('${b.id}')">Setujui</button>
+              <button class="btn btn-reject"  onclick="doReject('${b.id}')">Tolak</button>
+            </td>
+          </tr>`).join('');
+      })
+      .withFailureHandler(() => showToast('Gagal memuat pengajuan.','err'))
+      .getPendingBookings(state.token);
+  }
+  $('btnRefreshPengajuan').addEventListener('click', loadPengajuan);
+
+  window.doApprove = id => {
+    confirm('Setujui Booking', 'Setujui pengajuan ini? Status akan menjadi BOOKED.', () => {
+      google.script.run
+        .withSuccessHandler(res => {
+          if (res && res.ok) { showToast('Booking disetujui!','ok'); loadPengajuan(); loadDashboard(); loadJadwal(); }
+          else showToast(res?.error || 'Gagal.','err');
+        })
+        .approveBooking(state.token, id);
+    });
+  };
+
+  window.doReject = id => {
+    confirm('Tolak Booking', 'Tolak pengajuan ini? Slot akan kembali tersedia.', () => {
+      google.script.run
+        .withSuccessHandler(res => {
+          if (res && res.ok) { showToast('Booking ditolak.','ok'); loadPengajuan(); loadDashboard(); loadJadwal(); }
+          else showToast(res?.error || 'Gagal.','err');
+        })
+        .rejectBooking(state.token, id);
+    });
+  };
+
+  // ── Kelola Jadwal ────────────────────────────────────────
+  function loadJadwal() {
+    const date = $('jadwalDate').value;
+    if (!date) return;
+    $('loadJadwal').classList.remove('hidden');
+    $('jadwalGrid').innerHTML = '';
+
+    google.script.run
+      .withSuccessHandler(res => {
+        $('loadJadwal').classList.add('hidden');
+        if (!res || !res.ok) { showToast(res?.error || 'Gagal.','err'); return; }
+
+        const courts = ['COURT_1','COURT_2'];
+        const grid   = $('jadwalGrid');
+        grid.innerHTML = '';
+
+        courts.forEach(courtKey => {
+          const courtSlots = res.slots.filter(s => s.court === courtKey);
+          const card = document.createElement('div');
+          card.className = 'court-card';
+          card.innerHTML = `<div class="court-title">🏸 ${escHtml(courtSlots[0]?.courtLabel || courtKey)}</div>`;
+
+          courtSlots.forEach(slot => {
+            const row = document.createElement('div');
+            row.className = 'session-row';
+            const icon = slot.session === 'MORNING' ? '🌅' : slot.session === 'AFTERNOON' ? '☀️' : '🌙';
+
+            let badgeClass = 'badge-available', badgeText = 'Tersedia';
+            if (slot.status === 'PENDING') { badgeClass = 'badge-pending'; badgeText = 'Menunggu'; }
+            if (slot.status === 'BOOKED')  { badgeClass = 'badge-booked';  badgeText = 'Terisi'; }
+            if (slot.status === 'CLOSED')  { badgeClass = 'badge-closed';  badgeText = 'Ditutup'; }
+
+            const detail = slot.bookingData
+              ? `<div class="slot-name">👤 ${escHtml(slot.bookingData.name)} · ${escHtml(slot.bookingData.source || '')}</div>`
+              : slot.closureData
+              ? `<div class="slot-name">📌 ${escHtml(slot.closureData.reason || 'Ditutup')}</div>`
+              : '';
+
+            let actions = '';
+            if (slot.bookingData) {
+              actions = `
+                <button class="btn btn-edit btn-sm" onclick="openEditBooking(${JSON.stringify(slot.bookingData).replace(/"/g,'&quot;')}, ${JSON.stringify(slot).replace(/"/g,'&quot;')})">Edit</button>
+                <button class="btn btn-delete btn-sm" onclick="doDeleteBooking('${slot.bookingData.id}')">Hapus</button>`;
+              if (slot.status === 'PENDING') {
+                actions += `<button class="btn btn-approve btn-sm" onclick="doApprove('${slot.bookingData.id}')">Setujui</button>
+                            <button class="btn btn-reject btn-sm"  onclick="doReject('${slot.bookingData.id}')">Tolak</button>`;
+              }
+            } else if (slot.closureData) {
+              actions = `<button class="btn btn-sm" style="background:var(--available-bg);color:var(--available-txt);" onclick="doRemoveClosure('${slot.closureData.id}')">🔓 Buka</button>`;
+            }
+
+            row.innerHTML = `
+              <div class="session-icon">${icon}</div>
+              <div class="session-label">${escHtml(slot.sessionLabel)}</div>
+              <div class="slot-status">
+                <span class="badge ${badgeClass}">${badgeText}</span>${detail}
+              </div>
+              <div class="action-btns" style="flex-wrap:wrap;">${actions}</div>`;
+            card.appendChild(row);
+          });
+
+          grid.appendChild(card);
+        });
+      })
+      .withFailureHandler(() => { $('loadJadwal').classList.add('hidden'); showToast('Gagal memuat jadwal.','err'); })
+      .getScheduleForDateAdmin(state.token, $('jadwalDate').value);
+  }
+
+  $('btnLoadJadwal').addEventListener('click', loadJadwal);
+  $('jadwalDate').addEventListener('change', loadJadwal);
+
+  // ── Booking Manual ────────────────────────────────────────
+  $('btnAddManual').addEventListener('click', () => {
+    state.editBookingId = null;
+    $('modalManualTitle').textContent = 'Booking Manual';
+    $('formManual').reset();
+    $('manualDate').value = $('jadwalDate').value || todayStr();
+    hideEl('manualError');
+    openModal('modalManual');
+  });
+
+  window.openEditBooking = (bk, slot) => {
+    state.editBookingId = bk.id;
+    $('modalManualTitle').textContent = 'Edit Booking';
+    $('manualBookingId').value  = bk.id;
+    $('manualName').value       = bk.name || '';
+    $('manualPublicName').value = bk.publicName || '';
+    $('manualPhone').value      = bk.phone || '';
+    $('manualDate').value       = slot.date || '';
+    $('manualCourt').value      = slot.court || '';
+    $('manualSession').value    = slot.session || '';
+    $('manualNotes').value      = bk.notes || '';
+    hideEl('manualError');
+    openModal('modalManual');
+  };
+
+  $('formManual').addEventListener('submit', e => {
+    e.preventDefault();
+    const params = {
+      name:       $('manualName').value.trim(),
+      publicName: $('manualPublicName').value.trim(),
+      phone:      $('manualPhone').value.trim(),
+      date:       $('manualDate').value,
+      court:      $('manualCourt').value,
+      session:    $('manualSession').value,
+      notes:      $('manualNotes').value.trim(),
+    };
+    if (!params.name || !params.date || !params.court || !params.session) {
+      showErr('manualError','Data wajib tidak lengkap.'); return;
+    }
+    hideEl('manualError');
+    $('btnSaveManual').disabled = true;
+
+    if (state.editBookingId) {
+      google.script.run
+        .withSuccessHandler(res => {
+          $('btnSaveManual').disabled = false;
+          if (res && res.ok) { closeModal('modalManual'); showToast('Booking diperbarui.','ok'); loadJadwal(); loadDashboard(); }
+          else showErr('manualError', res?.error || 'Gagal.');
+        })
+        .editBooking(state.token, state.editBookingId, params);
+    } else {
+      google.script.run
+        .withSuccessHandler(res => {
+          $('btnSaveManual').disabled = false;
+          if (res && res.ok) { closeModal('modalManual'); showToast('Booking berhasil disimpan.','ok'); loadJadwal(); loadDashboard(); }
+          else showErr('manualError', res?.error || 'Gagal.');
+        })
+        .createManualBooking(state.token, params);
+    }
+  });
+
+  window.doDeleteBooking = id => {
+    confirm('Hapus Booking', 'Hapus booking ini? Data akan ditandai CANCELLED.', () => {
+      google.script.run
+        .withSuccessHandler(res => {
+          if (res && res.ok) { showToast('Booking dihapus.','ok'); loadJadwal(); loadDashboard(); }
+          else showToast(res?.error || 'Gagal.','err');
+        })
+        .deleteBooking(state.token, id);
+    });
+  };
+
+  // ── Closures ──────────────────────────────────────────────
+  $('btnAddClosure').addEventListener('click', () => {
+    $('formClosure').reset();
+    $('closureDate').value = $('jadwalDate').value || todayStr();
+    hideEl('closureError');
+    openModal('modalClosure');
+  });
+
+  $('formClosure').addEventListener('submit', e => {
+    e.preventDefault();
+    const params = {
+      date:    $('closureDate').value,
+      court:   $('closureCourt').value,
+      session: $('closureSession').value,
+      reason:  $('closureReason').value.trim(),
+    };
+    if (!params.date) { showErr('closureError','Tanggal wajib diisi.'); return; }
+    hideEl('closureError');
+
+    google.script.run
+      .withSuccessHandler(res => {
+        if (res && res.ok) {
+          closeModal('modalClosure');
+          showToast('Slot ditutup.','ok');
+          loadJadwal(); loadClosures();
+        } else {
+          let msg = res?.error || 'Gagal menutup slot.';
+          if (res?.affectedBookings && res.affectedBookings.length > 0) {
+            msg += ' Booking terdampak: ' + res.affectedBookings.map(b => b.name + ' (' + b.status + ')').join(', ');
+          }
+          showErr('closureError', msg);
+        }
+      })
+      .withFailureHandler(() => showErr('closureError','Gagal.'))
+      .addClosure(state.token, params);
+  });
+
+  function loadClosures() {
+    google.script.run
+      .withSuccessHandler(res => {
+        if (!res || !res.ok) return;
+        const tbody = $('tbodyClosures');
+        if (!res.data || res.data.length === 0) {
+          tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--text-muted);">Tidak ada penutupan aktif.</td></tr>';
+          return;
+        }
+        tbody.innerHTML = res.data.map(c => `
+          <tr>
+            <td>${escHtml(c.date)}</td>
+            <td>${escHtml(c.courtLabel)}</td>
+            <td>${escHtml(c.sessionLabel)}</td>
+            <td>${escHtml(c.reason || '—')}</td>
+            <td><button class="btn btn-sm" style="background:var(--available-bg);color:var(--available-txt);" onclick="doRemoveClosure('${c.id}')">🔓 Buka Kembali</button></td>
+          </tr>`).join('');
+      })
+      .getClosures(state.token);
+  }
+
+  window.doRemoveClosure = id => {
+    confirm('Buka Slot', 'Buka kembali slot ini?', () => {
+      google.script.run
+        .withSuccessHandler(res => {
+          if (res && res.ok) { showToast('Slot dibuka kembali.','ok'); loadClosures(); loadJadwal(); }
+          else showToast(res?.error || 'Gagal.','err');
+        })
+        .removeClosure(state.token, id);
+    });
+  };
+
+  // ── Booking Bulanan ──────────────────────────────────────
+  const now = new Date();
+  $('mbYear').value = now.getFullYear();
+
+  $('formBulanan').addEventListener('submit', e => {
+    e.preventDefault();
+    const params = {
+      name:       $('mbName').value.trim(),
+      publicName: $('mbPublicName').value.trim(),
+      phone:      $('mbPhone').value.trim(),
+      court:      $('mbCourt').value,
+      weekday:    $('mbWeekday').value,
+      session:    $('mbSession').value,
+      month:      $('mbMonth').value,
+      year:       $('mbYear').value,
+      notes:      $('mbNotes').value.trim(),
+    };
+    if (!params.name || !params.publicName || !params.court || !params.weekday || !params.session || !params.month || !params.year) {
+      showErr('mbError','Data wajib tidak lengkap.'); return;
+    }
+    hideEl('mbError');
+    $('btnSaveBulanan').disabled = true;
+    $('btnSaveBulanan').textContent = '⏳ Memproses…';
+
+    google.script.run
+      .withSuccessHandler(res => {
+        $('btnSaveBulanan').disabled = false;
+        $('btnSaveBulanan').textContent = '💾 Simpan Booking Bulanan';
+        if (res && res.ok) {
+          $('formBulanan').reset();
+          $('mbYear').value = now.getFullYear();
+          showToast(`Booking bulanan berhasil! ${res.dates ? res.dates.length : 0} tanggal dibuat.`, 'ok');
+          loadMonthlyBookings();
+        } else {
+          showErr('mbError', res?.error || 'Gagal membuat booking bulanan.');
+        }
+      })
+      .withFailureHandler(err => {
+        $('btnSaveBulanan').disabled = false;
+        $('btnSaveBulanan').textContent = '💾 Simpan Booking Bulanan';
+        showErr('mbError', 'Terjadi kesalahan.');
+      })
+      .createMonthlyBooking(state.token, params);
+  });
+
+  function loadMonthlyBookings() {
+    google.script.run
+      .withSuccessHandler(res => {
+        if (!res || !res.ok) return;
+        const tbody = $('tbodyBulanan');
+        if (!res.data || res.data.length === 0) {
+          tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--text-muted);">Belum ada booking bulanan.</td></tr>';
+          return;
+        }
+        tbody.innerHTML = res.data.map(mb => `
+          <tr>
+            <td>${escHtml(mb.name)}</td>
+            <td>${escHtml(mb.publicName)}</td>
+            <td>${escHtml(mb.courtLabel)}</td>
+            <td>${escHtml(mb.weekdayLabel)}</td>
+            <td>${escHtml(mb.sessionLabel)}</td>
+            <td>${escHtml(mb.month + '/' + mb.year)}</td>
+            <td><button class="btn btn-delete btn-sm" onclick="doDeleteMonthly('${mb.id}')">Hapus</button></td>
+          </tr>`).join('');
+      })
+      .getMonthlyBookings(state.token);
+  }
+
+  window.doDeleteMonthly = id => {
+    confirm('Hapus Booking Bulanan',
+      'Hapus booking bulanan ini? Semua slot hasil yang belum lewat juga akan dibatalkan.',
+      () => {
+        google.script.run
+          .withSuccessHandler(res => {
+            if (res && res.ok) { showToast('Booking bulanan dihapus.','ok'); loadMonthlyBookings(); loadJadwal(); }
+            else showToast(res?.error || 'Gagal.','err');
+          })
+          .deleteMonthlyBooking(state.token, id);
+      }
+    );
+  };
+
+  $('btnRefreshBulanan').addEventListener('click', loadMonthlyBookings);
+
+  // ── Settings ──────────────────────────────────────────────
+  const DAYS = ['Minggu','Senin','Selasa','Rabu','Kamis','Jumat','Sabtu'];
+
+  function buildDayCheckboxes(operatingDays) {
+    const active = String(operatingDays || '0,1,2,3,4,5,6').split(',').map(Number);
+    const wrap = $('dayCheckboxes');
+    wrap.innerHTML = '';
+    DAYS.forEach((name, i) => {
+      const label = document.createElement('label');
+      label.className = 'day-check' + (active.includes(i) ? ' checked' : '');
+      label.innerHTML = `<input type="checkbox" value="${i}" ${active.includes(i) ? 'checked' : ''}>${name}`;
+      label.querySelector('input').addEventListener('change', e => {
+        label.classList.toggle('checked', e.target.checked);
+      });
+      wrap.appendChild(label);
+    });
+  }
+
+  function loadSettings() {
+    google.script.run
+      .withSuccessHandler(res => {
+        if (!res) return;
+        $('setBizName').value = res.businessName || '';
+        $('setWA').value      = res.adminWhatsapp || '';
+        buildDayCheckboxes(res.operatingDays);
+      })
+      .getAllSettings(state.token);
+  }
+
+  $('formSettings').addEventListener('submit', e => {
+    e.preventDefault();
+    const checked = Array.from($('dayCheckboxes').querySelectorAll('input:checked'))
+      .map(inp => inp.value).join(',');
+    const settings = {
+      businessName:  $('setBizName').value.trim(),
+      adminWhatsapp: $('setWA').value.trim().replace(/\D/g,''),
+      operatingDays: checked || '0,1,2,3,4,5,6',
+    };
+    hideEl('settError');
+    hideEl('settOk');
+    google.script.run
+      .withSuccessHandler(res => {
+        if (res && res.ok) {
+          $('settOk').textContent = 'Pengaturan berhasil disimpan.';
+          $('settOk').classList.remove('hidden');
+          setTimeout(() => hideEl('settOk'), 3000);
+        } else showErr('settError', res?.error || 'Gagal.');
+      })
+      .saveSettings(state.token, settings);
+  });
+
+  $('formPassword').addEventListener('submit', e => {
+    e.preventDefault();
+    const oldPwd = $('pwdOld').value;
+    const newPwd = $('pwdNew').value;
+    if (!oldPwd || !newPwd) { showErr('pwdError','Semua field wajib diisi.'); return; }
+    if (newPwd.length < 8)  { showErr('pwdError','Password baru minimal 8 karakter.'); return; }
+    hideEl('pwdError'); hideEl('pwdOk');
+    google.script.run
+      .withSuccessHandler(res => {
+        if (res && res.ok) {
+          $('formPassword').reset();
+          $('pwdOk').textContent = 'Password berhasil diubah.';
+          $('pwdOk').classList.remove('hidden');
+          setTimeout(() => hideEl('pwdOk'), 3000);
+        } else showErr('pwdError', res?.error || 'Gagal.');
+      })
+      .changeAdminPassword(state.token, oldPwd, newPwd);
+  });
+
+  // ── Init ─────────────────────────────────────────────────
+  checkSession();
+  // Load monthly bookings when switching to that page
+  document.querySelector('.nav-btn[data-page="bulanan"]').addEventListener('click', loadMonthlyBookings);
+
+})();
+</script>
+
